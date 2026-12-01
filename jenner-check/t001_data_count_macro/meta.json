@@ -1,0 +1,7 @@
+{
+  "bundle": "t001_data_count_macro",
+  "source_file": "SAS Project-1.sas",
+  "source_blob_sha": "971e7fddf1bf83b96bcee395bf2272174007ea17",
+  "source_commit": "aefa1f1b180fda917e189a4e84e29c120050e78b",
+  "notes": "Data_count macro (recursive directory scan -> record_count table + rcdcnt.txt). Edits: /folders/... paths replaced by ./sasdata, final call scans ./scan; autoexec builds a small mock tree of study folders with SAS/ subfolders and three tiny datasets."
+}

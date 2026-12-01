@@ -1,0 +1,9 @@
+{
+  "_captured_at": "2026-12-01T17:17:14Z",
+  "_captured_run_id": "r_d2ca50bf2ec1467bb23e193e07472a46",
+  "status": "ok",
+  "exit_code": 1,
+  "log_contains": ["NOTE: The data set OUT.RECORD_COUNT has 3 observations and 4 variables.", "NOTE: The data set WORK.READ_COUNT_FILE has 3 observations and 3 variables.", "NOTE: PROC EXPORT data=WORK.READ_COUNT_FILE outfile=./sasdata/rcdcnt.txt"],
+  "log_does_not_contain": ["ERROR:", "[JENNER-ERROR"],
+  "diagnostics": {"runtime_warnings": []}
+}

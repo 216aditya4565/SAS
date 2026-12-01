@@ -1,0 +1,952 @@
+1          options obs=100; /* cap input rows for the captured run */
+NOTE: Option OBS changed to 100.
+2          /* mock study folders: <blind type>_<study>/SAS/<datasets> under ./scan */
+3          data _null_;
+4            rc=dcreate('sasdata','.'); rc=dcreate('scan','.');
+5            rc=dcreate('UBL_airline','./scan'); rc=dcreate('SAS','./scan/UBL_airline');
+6            rc=dcreate('BL_bond','./scan'); rc=dcreate('SAS','./scan/BL_bond');
+7          run;
+NOTE: DATA _null_
+
+
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+8          libname a "./scan/UBL_airline/SAS"; libname b "./scan/BL_bond/SAS";
+NOTE: Library A assigned path=./scan/UBL_airline/SAS.
+NOTE: Library B assigned path=./scan/BL_bond/SAS.
+9          data a.airline; do x=1 to 32; output; end; run;
+NOTE: DATA A.AIRLINE
+
+
+NOTE: The data set A.AIRLINE has 32 observations and 1 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+10         data a.beer; do x=1 to 30; output; end; run;
+NOTE: DATA A.BEER
+
+
+NOTE: The data set A.BEER has 30 observations and 1 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+11         data b.bond; do x=1 to 12; output; end; run;
+NOTE: DATA B.BOND
+
+
+NOTE: The data set B.BOND has 12 observations and 1 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+12         libname a clear; libname b clear;
+NOTE: Library A cleared.
+NOTE: Library B cleared.
+13
+14         options mprint symbolgen ;
+15         %* Program description: ;
+16         %* Program for reading all folder and subfolder sas7bdat and create record count;
+17         %* Create entry of each file record_count.sas7bdat. With below format ;
+18         %* Create one text file for rcdcnt.txt;
+19         %* List of global macro variables, with descriptions: none;
+20         %* List of parameters, with description ;
+21         %* Input_Name : <Study>_<Source>_<blind type> ;
+22         %* Output_Name : file name of files present in folder  ;
+23         %* Number_of_Output_Records: number of records in the file ;
+24
+25              data sasfile;
+26              input Source $ Input_Name$ 50. Output_Name $ Number_of_Output_Records;
+27              Datalines;
+28              run;
+NOTE: DATA WORK.SASFILE
+
+NOTE: Processing inline DATALINES (0 lines)
+
+NOTE: The data set WORK.SASFILE has 0 observations and 4 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+29              data allsasfile;
+30              input Source $ Input_Name$ 50. Output_Name $ Number_of_Output_Records;
+31              Datalines;
+32              run;
+NOTE: DATA WORK.ALLSASFILE
+
+NOTE: Processing inline DATALINES (0 lines)
+
+NOTE: The data set WORK.ALLSASFILE has 0 observations and 4 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+33
+34         %macro Data_count(dir, first=Y, outtbl=_memlist);
+35           %local filrf rc did memcnt name i;
+36           %global  optdir sas_path cdts_inst jobid;
+37           %let optdir =./sasdata;
+38           %let sas_path=./sasdata;
+39           /* Assigns a fileref to the directory and opens the directory */
+40           %let rc=%sysfunc(filename(filrf,&dir));
+41           %let did=%sysfunc(dopen(&filrf));
+42           %let memcount=%sysfunc(dnum(&did));
+43                    %let Input_Name = %scan(&dir,-2,%str(/),%str(b));
+44                    %let study_name = %scan(&dir,-1,%str(/),%str(b));
+45                    %let source_name = %scan(&Input_Name,1,%str(_),%str(b));
+46           /*Blinded and Unblinded in source name check ;*/
+47                    %if %bquote(&source_name) eq bl or %bquote(&source_name) eq ubl %then %do;
+48                         %let source_name = %scan(&dir,2,%str(_),%str(b));
+49
+50                    %end;
+51
+52                         %else %let source_name = %scan(&Input_Name,1,%str(_),%str(b));
+53              libname temp1234 "&dir" access=readonly;
+54         /* Data Creation Source Input_Name Output_Name  Number_of_Output_Records with Dictionary*/
+55              proc sql;
+56              create table new as
+57                    select distinct upcase("&source_name") as Source length=500,
+58                    "&Input_Name" as Input_Name length=500,
+59                    lowcase(memname) as Output_Name,
+60                    nobs as Number_of_Output_Records
+61                    from dictionary.tables
+62                    where
+63                    libname='TEMP1234'
+64                   ;
+65              quit;
+66                    proc append base=allsasfile data=new force;
+67              run;
+68                    libname temp1234 "&dir/SAS" access=readonly;
+69         /* Data Creation Source Input_Name Output_Name  Number_of_Output_Records with Dictionary*/
+70              proc sql;
+71              create table new1 as
+72                    select distinct
+73                    lowcase(memname) as Output_Name,
+74                    nobs as Number_of_Output_Records
+75                    from dictionary.tables
+76                    where
+77                    libname='TEMP1234'
+78                   ;
+79              quit;
+80
+81              proc append base=sasfile data=new1 force;
+82              run;
+83             libname temp1234 clear;
+84                    proc datasets lib=work nolist nowarn;
+85               delete dummy1 new new1;
+86             run;
+87
+88              PROC SQL;
+89              Create table dummy1 as
+90              Select y.Source,y.Input_Name,x.Output_Name,x.Number_of_Output_Records from sasfile as x left join allsasfile as y
+91              on x.Output_Name = y.Output_Name;
+92              Quit;
+93
+94                    data &outtbl;
+95                    set dummy1;
+96                    run;
+97
+98            /* Loops through entire directory */
+99            %do i = 1 %to %sysfunc(dnum(&did));
+100
+101             /* Retrieve name of each file */
+102
+103             %let name=%qsysfunc(dread(&did,&i));
+104
+105             /* If directory name call macro again */
+106
+107              %if %qscan(&name,2,.) = %then %do;
+108
+109                data _null_;
+110
+111                  if findc("&dir",'/')>0 then call symputx('slash','/','l');
+112                  else call symputx('slash','\','l');
+113                  stop;
+114                run;
+115               %Data_count(&dir.&slash.%unquote(&name), first=N, outtbl=&outtbl);
+116              %end;
+117                  %end;
+118
+119
+120
+121          /* Closes the directory and clear the fileref */
+122
+123          %let rc=%sysfunc(dclose(&did));
+124
+125          %let rc=%sysfunc(filename(filrf));
+126
+127                   /*Creating SAS7bat file for record count */
+128               Libname out "&optdir";
+129                   data out.record_count;
+130                          Set Data_count;
+131                        Run;
+132                   /*Creating text file for Java  */
+133                   data read_count_file (keep=Output_Name Number_of_Output_Records Source );
+134                   retain Output_Name Number_of_Output_Records Source ;
+135                   set Data_count;
+136                   Output_Name = lowcase (Output_Name);
+137                   if scan(Input_Name,1,'_','b')='BL' then do;
+138                        Source="BL";
+139                             end;
+140                   else if scan(Input_Name,1,'_','b')='UBL' then do;
+141                        Source="UBL";
+142                   end;
+143                   else Source = "N/A";
+144                   run;
+145
+146                     /*Exporting text file for Java  */
+147                        proc export Data=read_count_file outfile= "&optdir/rcdcnt.txt"
+148                        dbms=dlm replace ;
+149                        delimiter=",";
+150                        PUTNAMES=NO;
+151                        run;
+152
+153                        data _null_;
+154                        infile  "&optdir/rcdcnt.txt" dlm=',' END= eof;
+155                        input;
+156                        file "&optdir/rcdcnt.txt";
+157                        if eof then do;
+158                        data= _infile_ ;
+159                        put data;
+160                        n=trim(right(_N_))||",N/A";
+161                        put "record_count," n ;
+162                        end;
+163                       run;
+164
+165        %mend Data_count;
+166
+167        %macro status(dir);
+168
+169          /* Assigns a fileref to the directory and opens the directory */
+170
+171          %let rc=%sysfunc(filename(filrf,&dir));
+172
+173          %let did=%sysfunc(dopen(&filrf));
+174
+175          %let memcount=%sysfunc(dnum(&did));
+176
+177
+178          /* Directory Error Handling*/
+179
+180             %if &did eq 0 or &memcount eq 0 %then %do;
+181             %let err_msg = "SAS Directory cannot be open or does not exist";
+182        %end;
+183                   %* update the error Failure;
+184        %mend status;
+185        /* First parameter is the directory of where your table are stored. */
+186
+187        /* Parameter "outtbl" allows to define the name of the output table with the search result  */
+188
+189        %Data_count(./scan, outtbl=Data_count);
+SYMBOLGEN:  Macro variable DIR resolves to ./scan
+SYMBOLGEN:  Macro variable DIR resolves to ./scan
+SYMBOLGEN:  Macro variable FILRF resolves to #LN00001
+SYMBOLGEN:  Macro variable FILRF resolves to #LN00001
+SYMBOLGEN:  Macro variable DID resolves to 1
+SYMBOLGEN:  Macro variable DID resolves to 1
+SYMBOLGEN:  Macro variable DIR resolves to ./scan
+SYMBOLGEN:  Macro variable DIR resolves to ./scan
+SYMBOLGEN:  Macro variable DIR resolves to ./scan
+SYMBOLGEN:  Macro variable DIR resolves to ./scan
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+SYMBOLGEN:  Macro variable SOURCE_NAME resolves to scan
+SYMBOLGEN:  Macro variable SOURCE_NAME resolves to scan
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+SYMBOLGEN:  Macro variable DIR resolves to ./scan
+SYMBOLGEN:  Macro variable SOURCE_NAME resolves to scan
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+NOTE: Library TEMP1234 assigned path=./scan.
+NOTE: PROC SQL 
+
+NOTE: Table WORK.NEW created, with 0 rows and 4 columns.
+NOTE: PROC SQL statement used.
+NOTE: PROC APPEND base=WORK.ALLSASFILE data=WORK.NEW
+
+NOTE: Appending WORK.NEW to WORK.ALLSASFILE.
+WARNING: Variable Source has different lengths on BASE and DATA files (BASE 8 DATA 500).
+WARNING: Variable Input_Name has different lengths on BASE and DATA files (BASE 50 DATA 500).
+WARNING: Variable Output_Name has different lengths on BASE and DATA files (BASE 8 DATA 32).
+NOTE: There were 0 observations read from the data set WORK.NEW.
+NOTE: 0 observations added.
+NOTE: The data set WORK.ALLSASFILE has 0 observations and 4 variables.
+SYMBOLGEN:  Macro variable DIR resolves to ./scan
+NOTE: Library TEMP1234 does not exist.
+NOTE: Library TEMP1234 assigned path=./scan/SAS.
+NOTE: PROC SQL 
+
+NOTE: Table WORK.NEW1 created, with 0 rows and 2 columns.
+NOTE: PROC SQL statement used.
+NOTE: PROC APPEND base=WORK.SASFILE data=WORK.NEW1
+
+NOTE: Appending WORK.NEW1 to WORK.SASFILE.
+WARNING: Variable Source was not found on DATA file.
+WARNING: Variable Input_Name was not found on DATA file.
+WARNING: Variable Output_Name has different lengths on BASE and DATA files (BASE 8 DATA 32).
+NOTE: There were 0 observations read from the data set WORK.NEW1.
+NOTE: 0 observations added.
+NOTE: The data set WORK.SASFILE has 0 observations and 4 variables.
+NOTE: Library TEMP1234 cleared.
+NOTE: PROC DATASETS library=WORK
+
+NOTE: Deleting WORK.NEW (memtype=DATA).
+NOTE: Deleting WORK.NEW1 (memtype=DATA).
+NOTE: PROC SQL 
+
+NOTE: Table WORK.DUMMY1 created, with 0 rows and 4 columns.
+NOTE: PROC SQL statement used.
+SYMBOLGEN:  Macro variable OUTTBL resolves to Data_count
+NOTE: DATA WORK.DATA_COUNT
+
+
+NOTE: There were 0 observations read from the data set WORK.DUMMY1.
+NOTE: The data set WORK.DATA_COUNT has 0 observations and 4 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+SYMBOLGEN:  Macro variable DID resolves to 1
+SYMBOLGEN:  Macro variable DID resolves to 1
+SYMBOLGEN:  Macro variable DID resolves to 1
+SYMBOLGEN:  Macro variable I resolves to 1
+SYMBOLGEN:  Macro variable DIR resolves to ./scan
+SYMBOLGEN:  Macro variable DIR resolves to ./scan
+SYMBOLGEN:  Macro variable OUTTBL resolves to Data_count
+SYMBOLGEN:  Macro variable DID resolves to 1
+SYMBOLGEN:  Macro variable I resolves to 1
+SYMBOLGEN:  Macro variable NAME resolves to BL_bond
+SYMBOLGEN:  Macro variable DIR resolves to ./scan
+SYMBOLGEN:  Macro variable DIR resolves to ./scan
+SYMBOLGEN:  Macro variable NAME resolves to BL_bond
+SYMBOLGEN:  Macro variable OUTTBL resolves to Data_count
+NOTE: DATA _null_
+
+
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+SYMBOLGEN:  Macro variable SLASH resolves to /
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond
+SYMBOLGEN:  Macro variable FILRF resolves to #LN00002
+SYMBOLGEN:  Macro variable FILRF resolves to #LN00002
+SYMBOLGEN:  Macro variable DID resolves to 2
+SYMBOLGEN:  Macro variable DID resolves to 2
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+SYMBOLGEN:  Macro variable SOURCE_NAME resolves to scan
+SYMBOLGEN:  Macro variable SOURCE_NAME resolves to scan
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond
+SYMBOLGEN:  Macro variable SOURCE_NAME resolves to scan
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+NOTE: Library TEMP1234 assigned path=./scan/BL_bond.
+NOTE: PROC SQL 
+
+NOTE: Table WORK.NEW created, with 0 rows and 4 columns.
+NOTE: PROC SQL statement used.
+NOTE: PROC APPEND base=WORK.ALLSASFILE data=WORK.NEW
+
+NOTE: Appending WORK.NEW to WORK.ALLSASFILE.
+WARNING: Variable Source has different lengths on BASE and DATA files (BASE 8 DATA 500).
+WARNING: Variable Input_Name has different lengths on BASE and DATA files (BASE 50 DATA 500).
+WARNING: Variable Output_Name has different lengths on BASE and DATA files (BASE 8 DATA 32).
+NOTE: There were 0 observations read from the data set WORK.NEW.
+NOTE: 0 observations added.
+NOTE: The data set WORK.ALLSASFILE has 0 observations and 4 variables.
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond
+NOTE: Library TEMP1234 assigned path=./scan/BL_bond/SAS.
+NOTE: PROC SQL 
+
+NOTE: Table WORK.NEW1 created, with 1 rows and 2 columns.
+NOTE: PROC SQL statement used.
+NOTE: PROC APPEND base=WORK.SASFILE data=WORK.NEW1
+
+NOTE: Appending WORK.NEW1 to WORK.SASFILE.
+WARNING: Variable Source was not found on DATA file.
+WARNING: Variable Input_Name was not found on DATA file.
+WARNING: Variable Output_Name has different lengths on BASE and DATA files (BASE 8 DATA 32).
+NOTE: There were 1 observations read from the data set WORK.NEW1.
+NOTE: 1 observations added.
+NOTE: The data set WORK.SASFILE has 1 observations and 4 variables.
+NOTE: Library TEMP1234 cleared.
+NOTE: PROC DATASETS library=WORK
+
+NOTE: Deleting WORK.DUMMY1 (memtype=DATA).
+NOTE: Deleting WORK.NEW (memtype=DATA).
+NOTE: Deleting WORK.NEW1 (memtype=DATA).
+NOTE: PROC SQL 
+
+NOTE: Table WORK.DUMMY1 created, with 1 rows and 4 columns.
+NOTE: PROC SQL statement used.
+SYMBOLGEN:  Macro variable OUTTBL resolves to Data_count
+NOTE: DATA WORK.DATA_COUNT
+
+
+NOTE: There were 1 observations read from the data set WORK.DUMMY1.
+NOTE: The data set WORK.DATA_COUNT has 1 observations and 4 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+SYMBOLGEN:  Macro variable DID resolves to 2
+SYMBOLGEN:  Macro variable DID resolves to 2
+SYMBOLGEN:  Macro variable DID resolves to 2
+SYMBOLGEN:  Macro variable I resolves to 1
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond
+SYMBOLGEN:  Macro variable OUTTBL resolves to Data_count
+SYMBOLGEN:  Macro variable DID resolves to 2
+SYMBOLGEN:  Macro variable I resolves to 1
+SYMBOLGEN:  Macro variable NAME resolves to SAS
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond
+SYMBOLGEN:  Macro variable NAME resolves to SAS
+SYMBOLGEN:  Macro variable OUTTBL resolves to Data_count
+NOTE: DATA _null_
+
+
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+SYMBOLGEN:  Macro variable SLASH resolves to /
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond/SAS
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond/SAS
+SYMBOLGEN:  Macro variable FILRF resolves to #LN00003
+SYMBOLGEN:  Macro variable FILRF resolves to #LN00003
+SYMBOLGEN:  Macro variable DID resolves to 3
+SYMBOLGEN:  Macro variable DID resolves to 3
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond/SAS
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond/SAS
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond/SAS
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond/SAS
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+SYMBOLGEN:  Macro variable SOURCE_NAME resolves to scan
+SYMBOLGEN:  Macro variable SOURCE_NAME resolves to scan
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond/SAS
+SYMBOLGEN:  Macro variable SOURCE_NAME resolves to scan
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+NOTE: Library TEMP1234 assigned path=./scan/BL_bond/SAS.
+NOTE: PROC SQL 
+
+NOTE: Table WORK.NEW created, with 1 rows and 4 columns.
+NOTE: PROC SQL statement used.
+NOTE: PROC APPEND base=WORK.ALLSASFILE data=WORK.NEW
+
+NOTE: Appending WORK.NEW to WORK.ALLSASFILE.
+WARNING: Variable Source has different lengths on BASE and DATA files (BASE 8 DATA 500).
+WARNING: Variable Input_Name has different lengths on BASE and DATA files (BASE 50 DATA 500).
+WARNING: Variable Output_Name has different lengths on BASE and DATA files (BASE 8 DATA 32).
+NOTE: There were 1 observations read from the data set WORK.NEW.
+NOTE: 1 observations added.
+NOTE: The data set WORK.ALLSASFILE has 1 observations and 4 variables.
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond/SAS
+NOTE: Library TEMP1234 does not exist.
+NOTE: Library TEMP1234 assigned path=./scan/BL_bond/SAS/SAS.
+NOTE: PROC SQL 
+
+NOTE: Table WORK.NEW1 created, with 0 rows and 2 columns.
+NOTE: PROC SQL statement used.
+NOTE: PROC APPEND base=WORK.SASFILE data=WORK.NEW1
+
+NOTE: Appending WORK.NEW1 to WORK.SASFILE.
+WARNING: Variable Source was not found on DATA file.
+WARNING: Variable Input_Name was not found on DATA file.
+WARNING: Variable Output_Name has different lengths on BASE and DATA files (BASE 8 DATA 32).
+NOTE: There were 0 observations read from the data set WORK.NEW1.
+NOTE: 0 observations added.
+NOTE: The data set WORK.SASFILE has 1 observations and 4 variables.
+NOTE: Library TEMP1234 cleared.
+NOTE: PROC DATASETS library=WORK
+
+NOTE: Deleting WORK.DUMMY1 (memtype=DATA).
+NOTE: Deleting WORK.NEW (memtype=DATA).
+NOTE: Deleting WORK.NEW1 (memtype=DATA).
+NOTE: PROC SQL 
+
+NOTE: Table WORK.DUMMY1 created, with 1 rows and 4 columns.
+NOTE: PROC SQL statement used.
+SYMBOLGEN:  Macro variable OUTTBL resolves to Data_count
+NOTE: DATA WORK.DATA_COUNT
+
+
+NOTE: There were 1 observations read from the data set WORK.DUMMY1.
+NOTE: The data set WORK.DATA_COUNT has 1 observations and 4 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+SYMBOLGEN:  Macro variable DID resolves to 3
+SYMBOLGEN:  Macro variable DID resolves to 3
+SYMBOLGEN:  Macro variable DID resolves to 3
+SYMBOLGEN:  Macro variable I resolves to 1
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond/SAS
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/BL_bond/SAS
+SYMBOLGEN:  Macro variable OUTTBL resolves to Data_count
+SYMBOLGEN:  Macro variable DID resolves to 3
+SYMBOLGEN:  Macro variable I resolves to 1
+SYMBOLGEN:  Macro variable NAME resolves to bond.parquet
+SYMBOLGEN:  Macro variable DID resolves to 3
+SYMBOLGEN:  Macro variable DID resolves to 3
+SYMBOLGEN:  Macro variable OPTDIR resolves to ./sasdata
+SYMBOLGEN:  Macro variable OPTDIR resolves to ./sasdata
+SYMBOLGEN:  Macro variable OPTDIR resolves to ./sasdata
+SYMBOLGEN:  Macro variable OPTDIR resolves to ./sasdata
+MPRINT(DATA_COUNT):   Libname out "./sasdata";
+MPRINT(DATA_COUNT):   data out.record_count;
+MPRINT(DATA_COUNT):   Set Data_count;
+MPRINT(DATA_COUNT):   Run;
+MPRINT(DATA_COUNT):   data read_count_file (keep=Output_Name Number_of_Output_Records Source );
+MPRINT(DATA_COUNT):   retain Output_Name Number_of_Output_Records Source ;
+MPRINT(DATA_COUNT):   set Data_count;
+MPRINT(DATA_COUNT):   Output_Name = lowcase (Output_Name);
+MPRINT(DATA_COUNT):   if scan(Input_Name,1,'_','b')='BL' then do;
+MPRINT(DATA_COUNT):   Source="BL";
+MPRINT(DATA_COUNT):   end;
+MPRINT(DATA_COUNT):   else if scan(Input_Name,1,'_','b')='UBL' then do;
+MPRINT(DATA_COUNT):   Source="UBL";
+MPRINT(DATA_COUNT):   end;
+MPRINT(DATA_COUNT):   else Source = "N/A";
+MPRINT(DATA_COUNT):   run;
+MPRINT(DATA_COUNT):   proc export Data=read_count_file outfile= "./sasdata/rcdcnt.txt" dbms=dlm replace ;
+MPRINT(DATA_COUNT):   delimiter=",";
+MPRINT(DATA_COUNT):   PUTNAMES=NO;
+MPRINT(DATA_COUNT):   run;
+MPRINT(DATA_COUNT):   data _null_;
+MPRINT(DATA_COUNT):   infile "./sasdata/rcdcnt.txt" dlm=',' END= eof;
+MPRINT(DATA_COUNT):   input;
+MPRINT(DATA_COUNT):   file "./sasdata/rcdcnt.txt";
+MPRINT(DATA_COUNT):   if eof then do;
+MPRINT(DATA_COUNT):   data= _infile_ ;
+MPRINT(DATA_COUNT):   put data;
+MPRINT(DATA_COUNT):   n=trim(right(_N_))||",N/A";
+MPRINT(DATA_COUNT):   put "record_count," n ;
+MPRINT(DATA_COUNT):   end;
+MPRINT(DATA_COUNT):   run;
+NOTE: Library OUT assigned path=./sasdata.
+NOTE: DATA OUT.RECORD_COUNT
+
+
+NOTE: There were 1 observations read from the data set WORK.DATA_COUNT.
+NOTE: The data set OUT.RECORD_COUNT has 1 observations and 4 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: DATA WORK.READ_COUNT_FILE
+
+
+NOTE: There were 1 observations read from the data set WORK.DATA_COUNT.
+NOTE: The data set WORK.READ_COUNT_FILE has 1 observations and 3 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC EXPORT data=WORK.READ_COUNT_FILE outfile=./sasdata/rcdcnt.txt
+
+1 records created in ./sasdata/rcdcnt.txt from WORK.READ_COUNT_FILE.
+NOTE: "./sasdata/rcdcnt.txt" file was successfully created.
+NOTE: DATA _null_
+
+NOTE: Writing to file './sasdata/rcdcnt.txt' (/tmp/work/r_d2ca50bf2ec1467bb23e193e07472a46/sasdata/rcdcnt.txt)
+NOTE: Reading from file './sasdata/rcdcnt.txt' (sasdata/rcdcnt.txt)
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+
+NOTE: 1 records were read from the infile './sasdata/rcdcnt.txt'.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+SYMBOLGEN:  Macro variable DID resolves to 2
+SYMBOLGEN:  Macro variable DID resolves to 2
+SYMBOLGEN:  Macro variable OPTDIR resolves to ./sasdata
+SYMBOLGEN:  Macro variable OPTDIR resolves to ./sasdata
+SYMBOLGEN:  Macro variable OPTDIR resolves to ./sasdata
+SYMBOLGEN:  Macro variable OPTDIR resolves to ./sasdata
+MPRINT(DATA_COUNT):   ;
+NOTE: Library OUT assigned path=./sasdata.
+NOTE: DATA OUT.RECORD_COUNT
+
+
+NOTE: There were 1 observations read from the data set WORK.DATA_COUNT.
+NOTE: The data set OUT.RECORD_COUNT has 1 observations and 4 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: DATA WORK.READ_COUNT_FILE
+
+
+NOTE: There were 1 observations read from the data set WORK.DATA_COUNT.
+NOTE: The data set WORK.READ_COUNT_FILE has 1 observations and 3 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC EXPORT data=WORK.READ_COUNT_FILE outfile=./sasdata/rcdcnt.txt
+
+1 records created in ./sasdata/rcdcnt.txt from WORK.READ_COUNT_FILE.
+NOTE: "./sasdata/rcdcnt.txt" file was successfully created.
+NOTE: DATA _null_
+
+NOTE: Writing to file './sasdata/rcdcnt.txt' (/tmp/work/r_d2ca50bf2ec1467bb23e193e07472a46/sasdata/rcdcnt.txt)
+NOTE: Reading from file './sasdata/rcdcnt.txt' (sasdata/rcdcnt.txt)
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+
+NOTE: 1 records were read from the infile './sasdata/rcdcnt.txt'.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+SYMBOLGEN:  Macro variable DID resolves to 1
+SYMBOLGEN:  Macro variable I resolves to 2
+SYMBOLGEN:  Macro variable DIR resolves to ./scan
+SYMBOLGEN:  Macro variable DIR resolves to ./scan
+SYMBOLGEN:  Macro variable OUTTBL resolves to Data_count
+SYMBOLGEN:  Macro variable DID resolves to 1
+SYMBOLGEN:  Macro variable I resolves to 2
+SYMBOLGEN:  Macro variable NAME resolves to UBL_airline
+SYMBOLGEN:  Macro variable DIR resolves to ./scan
+SYMBOLGEN:  Macro variable DIR resolves to ./scan
+SYMBOLGEN:  Macro variable NAME resolves to UBL_airline
+SYMBOLGEN:  Macro variable OUTTBL resolves to Data_count
+NOTE: DATA _null_
+
+
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+SYMBOLGEN:  Macro variable SLASH resolves to /
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline
+SYMBOLGEN:  Macro variable FILRF resolves to #LN00004
+SYMBOLGEN:  Macro variable FILRF resolves to #LN00004
+SYMBOLGEN:  Macro variable DID resolves to 4
+SYMBOLGEN:  Macro variable DID resolves to 4
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+SYMBOLGEN:  Macro variable SOURCE_NAME resolves to scan
+SYMBOLGEN:  Macro variable SOURCE_NAME resolves to scan
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline
+SYMBOLGEN:  Macro variable SOURCE_NAME resolves to scan
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+NOTE: Library TEMP1234 assigned path=./scan/UBL_airline.
+NOTE: PROC SQL 
+
+NOTE: Table WORK.NEW created, with 0 rows and 4 columns.
+NOTE: PROC SQL statement used.
+NOTE: PROC APPEND base=WORK.ALLSASFILE data=WORK.NEW
+
+NOTE: Appending WORK.NEW to WORK.ALLSASFILE.
+WARNING: Variable Source has different lengths on BASE and DATA files (BASE 8 DATA 500).
+WARNING: Variable Input_Name has different lengths on BASE and DATA files (BASE 50 DATA 500).
+WARNING: Variable Output_Name has different lengths on BASE and DATA files (BASE 8 DATA 32).
+NOTE: There were 0 observations read from the data set WORK.NEW.
+NOTE: 0 observations added.
+NOTE: The data set WORK.ALLSASFILE has 1 observations and 4 variables.
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline
+NOTE: Library TEMP1234 assigned path=./scan/UBL_airline/SAS.
+NOTE: PROC SQL 
+
+NOTE: Table WORK.NEW1 created, with 2 rows and 2 columns.
+NOTE: PROC SQL statement used.
+NOTE: PROC APPEND base=WORK.SASFILE data=WORK.NEW1
+
+NOTE: Appending WORK.NEW1 to WORK.SASFILE.
+WARNING: Variable Source was not found on DATA file.
+WARNING: Variable Input_Name was not found on DATA file.
+WARNING: Variable Output_Name has different lengths on BASE and DATA files (BASE 8 DATA 32).
+NOTE: There were 2 observations read from the data set WORK.NEW1.
+NOTE: 2 observations added.
+NOTE: The data set WORK.SASFILE has 3 observations and 4 variables.
+NOTE: Library TEMP1234 cleared.
+NOTE: PROC DATASETS library=WORK
+
+NOTE: Deleting WORK.DUMMY1 (memtype=DATA).
+NOTE: Deleting WORK.NEW (memtype=DATA).
+NOTE: Deleting WORK.NEW1 (memtype=DATA).
+NOTE: PROC SQL 
+
+NOTE: Table WORK.DUMMY1 created, with 3 rows and 4 columns.
+NOTE: PROC SQL statement used.
+SYMBOLGEN:  Macro variable OUTTBL resolves to Data_count
+NOTE: DATA WORK.DATA_COUNT
+
+
+NOTE: There were 3 observations read from the data set WORK.DUMMY1.
+NOTE: The data set WORK.DATA_COUNT has 3 observations and 4 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+SYMBOLGEN:  Macro variable DID resolves to 4
+SYMBOLGEN:  Macro variable DID resolves to 4
+SYMBOLGEN:  Macro variable DID resolves to 4
+SYMBOLGEN:  Macro variable I resolves to 1
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline
+SYMBOLGEN:  Macro variable OUTTBL resolves to Data_count
+SYMBOLGEN:  Macro variable DID resolves to 4
+SYMBOLGEN:  Macro variable I resolves to 1
+SYMBOLGEN:  Macro variable NAME resolves to SAS
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline
+SYMBOLGEN:  Macro variable NAME resolves to SAS
+SYMBOLGEN:  Macro variable OUTTBL resolves to Data_count
+NOTE: DATA _null_
+
+
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+SYMBOLGEN:  Macro variable SLASH resolves to /
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline/SAS
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline/SAS
+SYMBOLGEN:  Macro variable FILRF resolves to #LN00005
+SYMBOLGEN:  Macro variable FILRF resolves to #LN00005
+SYMBOLGEN:  Macro variable DID resolves to 5
+SYMBOLGEN:  Macro variable DID resolves to 5
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline/SAS
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline/SAS
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline/SAS
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline/SAS
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+SYMBOLGEN:  Macro variable SOURCE_NAME resolves to scan
+SYMBOLGEN:  Macro variable SOURCE_NAME resolves to scan
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline/SAS
+SYMBOLGEN:  Macro variable SOURCE_NAME resolves to scan
+SYMBOLGEN:  Macro variable INPUT_NAME resolves to scan
+NOTE: Library TEMP1234 assigned path=./scan/UBL_airline/SAS.
+NOTE: PROC SQL 
+
+NOTE: Table WORK.NEW created, with 2 rows and 4 columns.
+NOTE: PROC SQL statement used.
+NOTE: PROC APPEND base=WORK.ALLSASFILE data=WORK.NEW
+
+NOTE: Appending WORK.NEW to WORK.ALLSASFILE.
+WARNING: Variable Source has different lengths on BASE and DATA files (BASE 8 DATA 500).
+WARNING: Variable Input_Name has different lengths on BASE and DATA files (BASE 50 DATA 500).
+WARNING: Variable Output_Name has different lengths on BASE and DATA files (BASE 8 DATA 32).
+NOTE: There were 2 observations read from the data set WORK.NEW.
+NOTE: 2 observations added.
+NOTE: The data set WORK.ALLSASFILE has 3 observations and 4 variables.
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline/SAS
+NOTE: Library TEMP1234 does not exist.
+NOTE: Library TEMP1234 assigned path=./scan/UBL_airline/SAS/SAS.
+NOTE: PROC SQL 
+
+NOTE: Table WORK.NEW1 created, with 0 rows and 2 columns.
+NOTE: PROC SQL statement used.
+NOTE: PROC APPEND base=WORK.SASFILE data=WORK.NEW1
+
+NOTE: Appending WORK.NEW1 to WORK.SASFILE.
+WARNING: Variable Source was not found on DATA file.
+WARNING: Variable Input_Name was not found on DATA file.
+WARNING: Variable Output_Name has different lengths on BASE and DATA files (BASE 8 DATA 32).
+NOTE: There were 0 observations read from the data set WORK.NEW1.
+NOTE: 0 observations added.
+NOTE: The data set WORK.SASFILE has 3 observations and 4 variables.
+NOTE: Library TEMP1234 cleared.
+NOTE: PROC DATASETS library=WORK
+
+NOTE: Deleting WORK.DUMMY1 (memtype=DATA).
+NOTE: Deleting WORK.NEW (memtype=DATA).
+NOTE: Deleting WORK.NEW1 (memtype=DATA).
+NOTE: PROC SQL 
+
+NOTE: Table WORK.DUMMY1 created, with 3 rows and 4 columns.
+NOTE: PROC SQL statement used.
+SYMBOLGEN:  Macro variable OUTTBL resolves to Data_count
+NOTE: DATA WORK.DATA_COUNT
+
+
+NOTE: There were 3 observations read from the data set WORK.DUMMY1.
+NOTE: The data set WORK.DATA_COUNT has 3 observations and 4 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+SYMBOLGEN:  Macro variable DID resolves to 5
+SYMBOLGEN:  Macro variable DID resolves to 5
+SYMBOLGEN:  Macro variable DID resolves to 5
+SYMBOLGEN:  Macro variable I resolves to 1
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline/SAS
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline/SAS
+SYMBOLGEN:  Macro variable OUTTBL resolves to Data_count
+SYMBOLGEN:  Macro variable DID resolves to 5
+SYMBOLGEN:  Macro variable I resolves to 1
+SYMBOLGEN:  Macro variable NAME resolves to airline.parquet
+SYMBOLGEN:  Macro variable DID resolves to 5
+SYMBOLGEN:  Macro variable I resolves to 2
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline/SAS
+SYMBOLGEN:  Macro variable DIR resolves to ./scan/UBL_airline/SAS
+SYMBOLGEN:  Macro variable OUTTBL resolves to Data_count
+SYMBOLGEN:  Macro variable DID resolves to 5
+SYMBOLGEN:  Macro variable I resolves to 2
+SYMBOLGEN:  Macro variable NAME resolves to beer.parquet
+SYMBOLGEN:  Macro variable DID resolves to 5
+SYMBOLGEN:  Macro variable DID resolves to 5
+SYMBOLGEN:  Macro variable OPTDIR resolves to ./sasdata
+SYMBOLGEN:  Macro variable OPTDIR resolves to ./sasdata
+SYMBOLGEN:  Macro variable OPTDIR resolves to ./sasdata
+SYMBOLGEN:  Macro variable OPTDIR resolves to ./sasdata
+MPRINT(DATA_COUNT):   Libname out "./sasdata";
+MPRINT(DATA_COUNT):   data out.record_count;
+MPRINT(DATA_COUNT):   Set Data_count;
+MPRINT(DATA_COUNT):   Run;
+MPRINT(DATA_COUNT):   data read_count_file (keep=Output_Name Number_of_Output_Records Source );
+MPRINT(DATA_COUNT):   retain Output_Name Number_of_Output_Records Source ;
+MPRINT(DATA_COUNT):   set Data_count;
+MPRINT(DATA_COUNT):   Output_Name = lowcase (Output_Name);
+MPRINT(DATA_COUNT):   if scan(Input_Name,1,'_','b')='BL' then do;
+MPRINT(DATA_COUNT):   Source="BL";
+MPRINT(DATA_COUNT):   end;
+MPRINT(DATA_COUNT):   else if scan(Input_Name,1,'_','b')='UBL' then do;
+MPRINT(DATA_COUNT):   Source="UBL";
+MPRINT(DATA_COUNT):   end;
+MPRINT(DATA_COUNT):   else Source = "N/A";
+MPRINT(DATA_COUNT):   run;
+MPRINT(DATA_COUNT):   proc export Data=read_count_file outfile= "./sasdata/rcdcnt.txt" dbms=dlm replace ;
+MPRINT(DATA_COUNT):   delimiter=",";
+MPRINT(DATA_COUNT):   PUTNAMES=NO;
+MPRINT(DATA_COUNT):   run;
+MPRINT(DATA_COUNT):   data _null_;
+MPRINT(DATA_COUNT):   infile "./sasdata/rcdcnt.txt" dlm=',' END= eof;
+MPRINT(DATA_COUNT):   input;
+MPRINT(DATA_COUNT):   file "./sasdata/rcdcnt.txt";
+MPRINT(DATA_COUNT):   if eof then do;
+MPRINT(DATA_COUNT):   data= _infile_ ;
+MPRINT(DATA_COUNT):   put data;
+MPRINT(DATA_COUNT):   n=trim(right(_N_))||",N/A";
+MPRINT(DATA_COUNT):   put "record_count," n ;
+MPRINT(DATA_COUNT):   end;
+MPRINT(DATA_COUNT):   run;
+NOTE: Library OUT assigned path=./sasdata.
+NOTE: DATA OUT.RECORD_COUNT
+
+
+NOTE: There were 3 observations read from the data set WORK.DATA_COUNT.
+NOTE: The data set OUT.RECORD_COUNT has 3 observations and 4 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: DATA WORK.READ_COUNT_FILE
+
+
+NOTE: There were 3 observations read from the data set WORK.DATA_COUNT.
+NOTE: The data set WORK.READ_COUNT_FILE has 3 observations and 3 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC EXPORT data=WORK.READ_COUNT_FILE outfile=./sasdata/rcdcnt.txt
+
+3 records created in ./sasdata/rcdcnt.txt from WORK.READ_COUNT_FILE.
+NOTE: "./sasdata/rcdcnt.txt" file was successfully created.
+NOTE: DATA _null_
+
+NOTE: Writing to file './sasdata/rcdcnt.txt' (/tmp/work/r_d2ca50bf2ec1467bb23e193e07472a46/sasdata/rcdcnt.txt)
+NOTE: Reading from file './sasdata/rcdcnt.txt' (sasdata/rcdcnt.txt)
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+
+NOTE: 3 records were read from the infile './sasdata/rcdcnt.txt'.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+SYMBOLGEN:  Macro variable DID resolves to 4
+SYMBOLGEN:  Macro variable DID resolves to 4
+SYMBOLGEN:  Macro variable OPTDIR resolves to ./sasdata
+SYMBOLGEN:  Macro variable OPTDIR resolves to ./sasdata
+SYMBOLGEN:  Macro variable OPTDIR resolves to ./sasdata
+SYMBOLGEN:  Macro variable OPTDIR resolves to ./sasdata
+MPRINT(DATA_COUNT):   ;
+NOTE: Library OUT assigned path=./sasdata.
+NOTE: DATA OUT.RECORD_COUNT
+
+
+NOTE: There were 3 observations read from the data set WORK.DATA_COUNT.
+NOTE: The data set OUT.RECORD_COUNT has 3 observations and 4 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: DATA WORK.READ_COUNT_FILE
+
+
+NOTE: There were 3 observations read from the data set WORK.DATA_COUNT.
+NOTE: The data set WORK.READ_COUNT_FILE has 3 observations and 3 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC EXPORT data=WORK.READ_COUNT_FILE outfile=./sasdata/rcdcnt.txt
+
+3 records created in ./sasdata/rcdcnt.txt from WORK.READ_COUNT_FILE.
+NOTE: "./sasdata/rcdcnt.txt" file was successfully created.
+NOTE: DATA _null_
+
+NOTE: Writing to file './sasdata/rcdcnt.txt' (/tmp/work/r_d2ca50bf2ec1467bb23e193e07472a46/sasdata/rcdcnt.txt)
+NOTE: Reading from file './sasdata/rcdcnt.txt' (sasdata/rcdcnt.txt)
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+
+NOTE: 3 records were read from the infile './sasdata/rcdcnt.txt'.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+SYMBOLGEN:  Macro variable DID resolves to 1
+SYMBOLGEN:  Macro variable DID resolves to 1
+SYMBOLGEN:  Macro variable OPTDIR resolves to ./sasdata
+SYMBOLGEN:  Macro variable OPTDIR resolves to ./sasdata
+SYMBOLGEN:  Macro variable OPTDIR resolves to ./sasdata
+SYMBOLGEN:  Macro variable OPTDIR resolves to ./sasdata
+NOTE: Library OUT assigned path=./sasdata.
+NOTE: DATA OUT.RECORD_COUNT
+
+
+NOTE: There were 3 observations read from the data set WORK.DATA_COUNT.
+NOTE: The data set OUT.RECORD_COUNT has 3 observations and 4 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: DATA WORK.READ_COUNT_FILE
+
+
+NOTE: There were 3 observations read from the data set WORK.DATA_COUNT.
+NOTE: The data set WORK.READ_COUNT_FILE has 3 observations and 3 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC EXPORT data=WORK.READ_COUNT_FILE outfile=./sasdata/rcdcnt.txt
+
+3 records created in ./sasdata/rcdcnt.txt from WORK.READ_COUNT_FILE.
+NOTE: "./sasdata/rcdcnt.txt" file was successfully created.
+NOTE: DATA _null_
+
+NOTE: Writing to file './sasdata/rcdcnt.txt' (/tmp/work/r_d2ca50bf2ec1467bb23e193e07472a46/sasdata/rcdcnt.txt)
+NOTE: Reading from file './sasdata/rcdcnt.txt' (sasdata/rcdcnt.txt)
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+
+NOTE: 3 records were read from the infile './sasdata/rcdcnt.txt'.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+190        %status(&optdir);
+SYMBOLGEN:  Macro variable OPTDIR resolves to ./sasdata
+SYMBOLGEN:  Macro variable DIR resolves to ./sasdata
+SYMBOLGEN:  Macro variable DIR resolves to ./sasdata
+SYMBOLGEN:  Macro variable FILRF resolves to #LN00006
+SYMBOLGEN:  Macro variable FILRF resolves to #LN00006
+SYMBOLGEN:  Macro variable DID resolves to 6
+SYMBOLGEN:  Macro variable DID resolves to 6
+SYMBOLGEN:  Macro variable DID resolves to 6
+SYMBOLGEN:  Macro variable MEMCOUNT resolves to 2
+191        proc datasets nolist nodetails lib=work kill;
+192        run;
+NOTE: PROC DATASETS library=WORK
+
+NOTE: Deleting WORK.ALLSASFILE (memtype=DATA).
+NOTE: Deleting WORK.DATA_COUNT (memtype=DATA).
+NOTE: Deleting WORK.DUMMY1 (memtype=DATA).
+NOTE: Deleting WORK.READ_COUNT_FILE (memtype=DATA).
+NOTE: Deleting WORK.SASFILE (memtype=DATA).
